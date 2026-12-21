@@ -43,6 +43,9 @@ static class TaskbarTransparency
 
     public static void Apply()
     {
+        // If TranslucentTB is installed and running, it already renders the taskbar
+        // transparency reliably - don't fight it for control of the accent policy.
+        if (System.Diagnostics.Process.GetProcessesByName("TranslucentTB").Length > 0) return;
         ApplyTo(Native.FindWindow("Shell_TrayWnd", null));
         IntPtr sec = IntPtr.Zero;
         while ((sec = Native.FindWindowEx(IntPtr.Zero, sec, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero)
@@ -157,7 +160,7 @@ class AmbientForm : Form
         cap = new CapForm();
         timer = new Timer();
         timer.Interval = 150;
-        timer.Tick += delegate { if (++tickCount % 15 == 0) TaskbarTransparency.Apply(); Update2(); };
+        timer.Tick += delegate { if (++tickCount % 15 == 0) { try { TaskbarTransparency.Apply(); } catch { } } Update2(); };
     }
 
     protected override void OnShown(EventArgs e)

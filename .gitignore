@@ -1,0 +1,15 @@
+# Build outputs
+*.exe
+*.pdb
+*.obj
+*.ilk
+
+# IDE / user files
+.vs/
+bin/
+obj/
+*.user
+
+# OS junk
+Thumbs.db
+desktop.ini

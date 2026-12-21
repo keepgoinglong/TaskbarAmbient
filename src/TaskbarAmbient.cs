@@ -9,6 +9,8 @@ static class Native
 {
     [DllImport("user32.dll", CharSet = CharSet.Auto)]
     public static extern IntPtr FindWindow(string cls, string title);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
     [DllImport("user32.dll")]
     public static extern bool GetWindowRect(IntPtr h, out RECT r);
     [DllImport("user32.dll")]
@@ -19,13 +21,56 @@ static class Native
     public static extern int GetClassName(IntPtr h, StringBuilder sb, int max);
     [DllImport("user32.dll")]
     public static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")]
+    public static extern int SetWindowCompositionAttribute(IntPtr hwnd, ref WindowCompositionAttribData data);
 
     [StructLayout(LayoutKind.Sequential)]
     public struct RECT { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential)]
     public struct POINT { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct AccentPolicy { public int AccentState; public int AccentFlags; public int GradientColor; public int AnimationId; }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct WindowCompositionAttribData { public int Attrib; public IntPtr Data; public int SizeOfData; }
 }
 
+// Makes the taskbar fully transparent (Windows 10/11) through the undocumented
+// SetWindowCompositionAttribute API - built in, so no external tool is needed.
+static class TaskbarTransparency
+{
+    const int WCA_ACCENT_POLICY = 19;
+    const int ACCENT_ENABLE_BLURBEHIND = 3;   // zero tint below = fully clear
+
+    public static void Apply()
+    {
+        ApplyTo(Native.FindWindow("Shell_TrayWnd", null));
+        IntPtr sec = IntPtr.Zero;
+        while ((sec = Native.FindWindowEx(IntPtr.Zero, sec, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero)
+            ApplyTo(sec);
+    }
+
+    static void ApplyTo(IntPtr h)
+    {
+        if (h == IntPtr.Zero) return;
+        try
+        {
+            Native.AccentPolicy policy = new Native.AccentPolicy();
+            policy.AccentState = ACCENT_ENABLE_BLURBEHIND;
+            policy.AccentFlags = 2;
+            policy.GradientColor = 0;
+            int size = Marshal.SizeOf(policy);
+            IntPtr p = Marshal.AllocHGlobal(size);
+            Marshal.StructureToPtr(policy, p, false);
+            Native.WindowCompositionAttribData data = new Native.WindowCompositionAttribData();
+            data.Attrib = WCA_ACCENT_POLICY;
+            data.Data = p;
+            data.SizeOfData = size;
+            Native.SetWindowCompositionAttribute(h, ref data);
+            Marshal.FreeHGlobal(p);
+        }
+        catch { }
+    }
+}
 // Ambient taskbar: a bottom layer UNDER the taskbar mirrors the pixels hugging the taskbar,
 // and an 8px top-most click-through "cap" covers the window-border/shadow strip that the
 // transparent taskbar would otherwise reveal at its top edge.
@@ -81,6 +126,7 @@ class AmbientForm : Form
     public static int BarHeight = 60;
 
     Timer timer;
+    int tickCount;
     Rectangle bar = Rectangle.Empty;
     bool paintContent = false;
     CapForm cap;
@@ -111,7 +157,7 @@ class AmbientForm : Form
         cap = new CapForm();
         timer = new Timer();
         timer.Interval = 150;
-        timer.Tick += delegate { Update2(); };
+        timer.Tick += delegate { if (++tickCount % 15 == 0) TaskbarTransparency.Apply(); Update2(); };
     }
 
     protected override void OnShown(EventArgs e)
@@ -228,6 +274,7 @@ static class Program
     static void Main()
     {
         Native.SetProcessDPIAware();
+        TaskbarTransparency.Apply();
         Application.EnableVisualStyles();
         Application.Run(new AmbientForm());
     }

@@ -129,7 +129,7 @@ class AmbientForm : Form
     public static int BarHeight = 60;
 
     Timer timer;
-    int tickCount;
+    IntPtr lastTaskbar;
     Rectangle bar = Rectangle.Empty;
     bool paintContent = false;
     CapForm cap;
@@ -160,7 +160,7 @@ class AmbientForm : Form
         cap = new CapForm();
         timer = new Timer();
         timer.Interval = 150;
-        timer.Tick += delegate { if (++tickCount % 15 == 0) { try { TaskbarTransparency.Apply(); } catch { } } Update2(); };
+        timer.Tick += delegate { Update2(); };
     }
 
     protected override void OnShown(EventArgs e)
@@ -203,6 +203,13 @@ class AmbientForm : Form
         {
             IntPtr h = Native.FindWindow("Shell_TrayWnd", null);
             if (h == IntPtr.Zero) { HideAll(); return; }
+            if (h != lastTaskbar)
+            {
+                // new taskbar window (first run or Explorer restarted): (re)apply
+                // transparency exactly once - repeated re-applying causes flicker
+                lastTaskbar = h;
+                try { TaskbarTransparency.Apply(); } catch { }
+            }
             Native.RECT r;
             if (!Native.GetWindowRect(h, out r)) return;
             Rectangle nr = Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);

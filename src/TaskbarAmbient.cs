@@ -1,6 +1,8 @@
 using System;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.IO;
 using System.Text;
 using System.Windows.Forms;
 using System.Runtime.InteropServices;
@@ -224,11 +226,45 @@ class AmbientForm : Form
 
 static class Program
 {
+    static System.Threading.Mutex mutex;
+    static readonly string LogPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "startup.log");
+
+    // Diagnostics for auto-start troubleshooting: every launch attempt leaves a line here,
+    // so "did it start after reboot?" can always be answered from the exe folder.
+    public static void Log(string msg)
+    {
+        try { File.AppendAllText(LogPath, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + "  " + msg + Environment.NewLine); }
+        catch { }
+    }
+
     [STAThread]
     static void Main()
     {
+        // single instance: both the Run key and a startup-folder shortcut may fire at logon
+        bool created = true;
+        try { mutex = new System.Threading.Mutex(true, "Local\\TaskbarAmbient.SingleInstance", out created); }
+        catch { created = true; }   // if the mutex is unavailable, run anyway
+
+        if (!created)
+        {
+            Log("another instance is already running, exiting");
+            return;
+        }
+        Log("started (pid " + Process.GetCurrentProcess().Id + ")");
+
+        AppDomain.CurrentDomain.UnhandledException += delegate(object s, UnhandledExceptionEventArgs e)
+        {
+            Log("FATAL unhandled exception: " + e.ExceptionObject);
+        };
+        Application.ThreadException += delegate(object s, System.Threading.ThreadExceptionEventArgs e)
+        {
+            Log("UI thread exception: " + e.Exception);
+        };
+
         Native.SetProcessDPIAware();
         Application.EnableVisualStyles();
         Application.Run(new AmbientForm());
+        Log("main loop exited");
+        GC.KeepAlive(mutex);
     }
 }

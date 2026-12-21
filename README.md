@@ -42,6 +42,10 @@ reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v TaskbarAmbient /
 
 或把 exe 的快捷方式放进 `Win+R` → `shell:startup` 打开的启动文件夹。
 
+两个位置都放也没关系：程序是单实例的，重复拉起时后来的实例会静默退出。
+
+排查自启动：exe 所在目录下的 `startup.log` 每次启动都会记录一行时间与 PID（重复启动和未捕获异常也会记录），重启后查看即可确认自启是否生效。
+
 ## 已知限制
 
 - 仅适用于位于**屏幕底部**的任务栏；
@@ -61,7 +65,7 @@ reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v TaskbarAmbient /
 
 - **Requirements**: Windows 10/11 (developed on Windows 11), .NET Framework 4.x (built into Windows), and a transparent taskbar such as [TranslucentTB](https://github.com/TranslucentTB/TranslucentTB).
 - **Build**: run `build.bat` — it compiles the single C# source file `src/TaskbarAmbient.cs` with the in-box `csc.exe`. No SDK, no third-party dependencies.
-- **Run**: double-click `TaskbarAmbient.exe`. No window, no tray icon, ~11 MB RAM. Add it to the registry `Run` key or the `shell:startup` folder for auto-start.
+- **Run**: double-click `TaskbarAmbient.exe`. No window, no tray icon, ~11 MB RAM. Add it to the registry `Run` key or the `shell:startup` folder for auto-start. The app is single-instance (extra launches exit silently), and every launch appends a line to `startup.log` next to the exe — handy for checking whether auto-start fired after a reboot.
 - **Limitations**: bottom-positioned taskbar only; 150 ms polling (slight color lag during fast-moving video); multi-monitor / mixed-DPI not fully tested; the taskbar itself must be transparent.
 
 ## License

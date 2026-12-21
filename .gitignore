@@ -4,6 +4,9 @@
 *.obj
 *.ilk
 
+# Runtime files
+startup.log
+
 # IDE / user files
 .vs/
 bin/

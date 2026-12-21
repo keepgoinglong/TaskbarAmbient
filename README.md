@@ -2,7 +2,7 @@
 
 **让 Windows 11 的任务栏「无缝融入」它上方的内容。**
 
-不是简单的透明或磨砂，而是把紧贴任务栏的那一条画面镜像到任务栏下层——页面、壁纸、视频的颜色会平滑地延伸进任务栏，看起来任务栏就像是从窗口里"长"出来的一样。单进程、约 11 MB 内存、无窗口、无托盘图标、零第三方依赖。
+不是简单的透明或磨砂，而是把紧贴任务栏的那一条画面镜像到任务栏下层——页面、壁纸、视频的颜色会平滑地延伸进任务栏，看起来任务栏就像是从窗口里"长"出来的一样。工具提供**自适应调整**：自动配合打开的界面，实时取用界面颜色，形成最自然的效果。单进程、约 11 MB 内存、无窗口、无托盘图标。
 
 ## 效果
 
@@ -57,7 +57,7 @@ reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v TaskbarAmbient /
 
 ## English
 
-**TaskbarAmbient** makes the Windows 11 taskbar blend seamlessly with whatever sits directly above it. Instead of a hard blur or solid color, a downsampled mirror of the 48 px strip hugging the taskbar is painted *underneath* the transparent taskbar, so page, wallpaper and video colors flow smoothly into the bar. An 8 px top-most, click-through cap hides the ~6 px window-border shadow strip that maximized windows leave under a transparent taskbar.
+**TaskbarAmbient** makes the Windows 11 taskbar blend seamlessly with whatever sits directly above it, adapting automatically to the interface that is open. Instead of a hard blur or solid color, a downsampled mirror of the 48 px strip hugging the taskbar is painted *underneath* the transparent taskbar, so page, wallpaper and video colors flow smoothly into the bar. An 8 px top-most, click-through cap hides the ~6 px window-border shadow strip that maximized windows leave under a transparent taskbar.
 
 - **Requirements**: Windows 10/11 (developed on Windows 11), .NET Framework 4.x (built into Windows), and a transparent taskbar such as [TranslucentTB](https://github.com/TranslucentTB/TranslucentTB).
 - **Build**: run `build.bat` — it compiles the single C# source file `src/TaskbarAmbient.cs` with the in-box `csc.exe`. No SDK, no third-party dependencies.

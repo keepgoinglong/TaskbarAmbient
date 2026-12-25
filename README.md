@@ -10,10 +10,12 @@
 
 ## 工作原理
 
-- 每 150 ms 定位任务栏窗口（`Shell_TrayWnd`）并获取其位置尺寸；
-- 截取紧贴任务栏上方的一条画面（48 px 高），先缩小到 64×8、再高质量插值拉伸铺满整个任务栏——既保留画面整体的色彩过渡，又把采样和重绘开销压到极低；
-- 当任务栏上方是纯桌面壁纸时自动隐藏，把画面交还给壁纸透明效果；前台窗口全屏（视频、游戏）时同样自动隐藏；
-- Windows 11 的最大化窗口在任务栏底下藏着一条约 6 px 的边框阴影，透明任务栏会把它露成一条「黑线」。工具在任务栏顶部盖一条 8 px 高的**置顶点击穿透**（`WS_EX_TRANSPARENT`）补丁条，用同一张镜像图填充，把这条阴影盖掉。
+- 定位任务栏窗口（`Shell_TrayWnd`）并按 64 列检测上方是否被普通窗口覆盖（兼容动态壁纸）；通过 `UpdateLayeredWindow` 逐像素 Alpha 渲染，**仅在有窗口覆盖的区域生效并做横向羽化**，半屏/浮动窗口旁的纯桌面区域保持完全透明；
+- 正常状态下每 150 ms 采样一次紧贴任务栏上方 **28 px** 高的画面，缩小到 64×8 后做**垂直镜像翻转（FlipY）**，让任务栏顶边严格衔接窗口底边；同时复用 GDI 位图缓冲并启用 `TileFlipXY` 边界翻转，消除双三次插值边缘发暗；
+- 在 64×8 浮点缓冲上做掩码加权多遍可分离模糊与轻微去饱和，抹平彩色封面碎块与滚动条竖线；结合系统任务栏主题色做**自适应亮度保护**（深色任务栏遇浅色网页时顶边无缝衔接、主体轻柔微雾，仅右侧系统托盘区局部柔和压暗，保证白色时钟与托盘图标清晰可读）；
+- 画面静止时自动跳过重绘与纹理上传；色彩或覆盖区域变化时做四通道平滑插值过渡（临时提速至约 30 fps 缓动，稳定后自动回落到 150 ms 轮询）；
+- 全部为纯桌面壁纸、前台窗口全屏（视频、游戏）、任务栏开启自动隐藏，或系统锁屏 / 休眠时，自动隐藏窗口并暂停截屏采样；
+- Windows 11 的最大化窗口在任务栏底下藏着一条约 6 px 的边框阴影，透明任务栏会把它露成一条「黑线」。工具在任务栏顶部盖一条 8 px 高的**置顶点击穿透**逐像素补丁条，同样仅在有窗口覆盖的列生效，底部 3 px 柔和羽化衔接。
 
 ## 依赖
 
@@ -48,8 +50,8 @@ reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v TaskbarAmbient /
 
 ## 已知限制
 
-- 仅适用于位于**屏幕底部**的任务栏；
-- 依赖 150 ms 定时轮询，视频等高频变化场景下任务栏颜色有轻微跟随延迟；
+- 仅适用于位于**屏幕底部**且非自动隐藏状态的任务栏；
+- 依赖 150 ms 定时采样，视频等高频变化场景下任务栏颜色有轻微跟随延迟（色彩过渡本身经过平滑插值处理）；
 - 多显示器、混合 DPI 缩放场景未充分测试；
 - 任务栏本身必须透明（配合 TranslucentTB 等），否则看不到效果。
 
@@ -61,12 +63,12 @@ reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v TaskbarAmbient /
 
 ## English
 
-**TaskbarAmbient** makes the Windows 11 taskbar blend seamlessly with whatever sits directly above it, adapting automatically to the interface that is open. Instead of a hard blur or solid color, a downsampled mirror of the 48 px strip hugging the taskbar is painted *underneath* the transparent taskbar, so page, wallpaper and video colors flow smoothly into the bar. An 8 px top-most, click-through cap hides the ~6 px window-border shadow strip that maximized windows leave under a transparent taskbar.
+**TaskbarAmbient** makes the Windows 11 taskbar blend seamlessly with whatever sits directly above it, adapting automatically to the interface that is open. Every 150 ms it checks 64 columns above the taskbar (compatible with animated wallpapers) and renders via per-pixel alpha `UpdateLayeredWindow` so only window-covered regions show ambient color with feathered horizontal edges—leaving desktop areas clear. A narrow **28 px** strip is downsampled to 64×8, **vertically mirrored (FlipY)** to align cleanly with window bottom edges, softened via mask-weighted separable blur and slight desaturation, and protected with adaptive brightness scrimming (keeping white clock/tray icons readable on bright web pages while preserving dark-mode appearance). Static frames skip repainting, transitions ease smoothly at ~30 fps, and capture pauses automatically on desktop-only views, fullscreen windows, auto-hidden taskbars, lock screen, and sleep. An 8 px top-most, click-through cap with a 3 px feathered bottom edge hides the ~6 px window-border shadow strip only over covered columns.
 
 - **Requirements**: Windows 10/11 (developed on Windows 11), .NET Framework 4.x (built into Windows), and a transparent taskbar such as [TranslucentTB](https://github.com/TranslucentTB/TranslucentTB).
 - **Build**: run `build.bat` — it compiles the single C# source file `src/TaskbarAmbient.cs` with the in-box `csc.exe`. No SDK, no third-party dependencies.
 - **Run**: double-click `TaskbarAmbient.exe`. No window, no tray icon, ~11 MB RAM. Add it to the registry `Run` key or the `shell:startup` folder for auto-start. The app is single-instance (extra launches exit silently), and every launch appends a line to `startup.log` next to the exe — handy for checking whether auto-start fired after a reboot.
-- **Limitations**: bottom-positioned taskbar only; 150 ms polling (slight color lag during fast-moving video); multi-monitor / mixed-DPI not fully tested; the taskbar itself must be transparent.
+- **Limitations**: bottom-positioned, non-auto-hidden taskbar only; 150 ms sampling interval (slight color lag during fast-moving video, smoothed via lerp); multi-monitor / mixed-DPI not fully tested; the taskbar itself must be transparent.
 
 ## License
 

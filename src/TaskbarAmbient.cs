@@ -12,6 +12,7 @@ using Microsoft.Win32;
 static class Native
 {
     public const uint GA_ROOT = 2;
+    public const int GWL_EXSTYLE = -20;
     public const byte AC_SRC_OVER = 0;
     public const byte AC_SRC_ALPHA = 1;
     public const int ULW_ALPHA = 2;
@@ -32,6 +33,8 @@ static class Native
     public static extern bool SetProcessDPIAware();
     [DllImport("user32.dll")]
     public static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")]
+    public static extern int GetWindowLong(IntPtr h, int idx);
     [DllImport("user32.dll")]
     public static extern IntPtr GetDC(IntPtr hWnd);
     [DllImport("user32.dll")]
@@ -180,6 +183,19 @@ class AmbientForm : Form
     static readonly float[] VerticalScrim = { 0.00f, 0.25f, 0.55f, 0.80f, 0.95f, 1.00f, 1.00f, 1.00f };
     static readonly float[] CapFeather = { 1.00f, 1.00f, 1.00f, 1.00f, 1.00f, 0.72f, 0.40f, 0.14f };
     static readonly string[] DesktopClasses = { "Progman", "WorkerW", "SHELLDLL_DefView", "SysListView32" };
+    static readonly string[] NonFullscreenShellClasses =
+    {
+        "XamlExplorerHostIslandWindow",
+        "TaskListThumbnailWnd",
+        "Windows.UI.Core.CoreWindow",
+        "Shell_TrayWnd",
+        "Shell_SecondaryTrayWnd",
+        "NotifyIconOverflowWindow",
+        "TopLevelWindowForOverflowXamlIsland",
+        "MultitaskingViewFrame",
+        "TaskSwitcherWnd",
+        "ForegroundStaging"
+    };
 
     Timer timer;
     CapForm cap;
@@ -385,6 +401,21 @@ class AmbientForm : Form
     {
         if (cls == "") return true;
         foreach (string d in DesktopClasses) if (cls == d) return true;
+        return false;
+    }
+
+    static bool IsIgnoredFullscreenWindow(IntPtr fg)
+    {
+        string cls = GetClassOf(fg);
+        if (IsDesktopClass(cls)) return true;
+        foreach (string s in NonFullscreenShellClasses)
+        {
+            if (string.Equals(cls, s, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        if (cls.IndexOf("Xaml", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+        if (cls.IndexOf("TaskList", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+        int exStyle = Native.GetWindowLong(fg, Native.GWL_EXSTYLE);
+        if ((exStyle & 0x80) != 0) return true;   // WS_EX_TOOLWINDOW
         return false;
     }
 
@@ -797,7 +828,7 @@ class AmbientForm : Form
             IntPtr fg = Native.GetForegroundWindow();
             if (fg != IntPtr.Zero && fg != Handle && fg != h && (cap == null || fg != cap.Handle))
             {
-                if (!IsDesktopClass(GetClassOf(fg)))
+                if (!IsIgnoredFullscreenWindow(fg))
                 {
                     Native.RECT fr;
                     if (Native.GetWindowRect(fg, out fr)

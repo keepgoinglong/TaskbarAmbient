@@ -170,7 +170,13 @@ class AmbientForm : Form
     const int StripHeight = 28;
     const int CapHeight = 8;
     const int SampleIntervalMs = 150;
-    const int AnimIntervalMs = 33;
+    const int AnimIntervalMs = 16;
+    const int FullscreenExitCooldownMs = 220;
+    const float FadeDurationMs = 110.0f;
+    const float FadeBand = 0.65f;
+    const int FadeNone = 0;
+    const int FadeIn = 1;
+    const int FadeOut = 2;
     const float LerpAlpha = 0.25f;
 
     // 方案 A（轻盈微雾版）：顶边无缝衔接、主体仅极轻柔压暗，仅右下角托盘区局部柔和暗晕护字
@@ -224,11 +230,17 @@ class AmbientForm : Form
 
     readonly Stopwatch sampleWatch = new Stopwatch();
     readonly Stopwatch themeWatch = new Stopwatch();
+    readonly Stopwatch fsExitWatch = new Stopwatch();
+    readonly Stopwatch fadeWatch = new Stopwatch();
+    readonly float[] rowGain = new float[SmallH];
     bool hasDisplay = false;
     bool animating = false;
     bool sessionLocked = false;
     bool eventsSubscribed = false;
     bool darkTaskbar = true;
+    bool wasFullscreen = false;
+    int fadeMode = FadeNone;
+    float fadeBaseProgress = 0.0f;
 
     protected override bool ShowWithoutActivation { get { return true; } }
 
@@ -344,6 +356,11 @@ class AmbientForm : Form
         sessionLocked = false;
         hasDisplay = false;
         animating = false;
+        wasFullscreen = false;
+        fadeMode = FadeNone;
+        fadeBaseProgress = 0.0f;
+        fadeWatch.Reset();
+        fsExitWatch.Reset();
         sampleWatch.Reset();
         RefreshTaskbarTheme(true);
         SetTimerInterval(SampleIntervalMs);
@@ -669,11 +686,29 @@ class AmbientForm : Form
         }
     }
 
+    void ComputeRowGain(float progress, int mode)
+    {
+        if (mode == FadeNone)
+        {
+            for (int y = 0; y < SmallH; y++) rowGain[y] = 1.0f;
+            return;
+        }
+        float pos = progress * (1.0f + FadeBand);
+        for (int y = 0; y < SmallH; y++)
+        {
+            float yn = (float)y / (SmallH - 1);
+            float local = Clamp((pos - yn) / FadeBand, 0.0f, 1.0f);
+            float s = local * local * (3.0f - 2.0f * local);
+            rowGain[y] = (mode == FadeIn) ? s : (1.0f - s);
+        }
+    }
+
     void UploadPremultiplied()
     {
         for (int i = 0; i < ByteCount; i += 4)
         {
-            int a = ClampInt((int)Math.Round(currentBgra[i + 3]), 0, 255);
+            int y = (i / 4) / SmallW;
+            int a = ClampInt((int)Math.Round(currentBgra[i + 3] * rowGain[y]), 0, 255);
             if (a == 0)
             {
                 premulBytes[i] = 0;
@@ -736,15 +771,19 @@ class AmbientForm : Form
             renderBmp.UnlockBits(srcBd);
         }
 
-        // 顶部补丁条底部 3px 做预乘羽化，消除 8px 处硬边感
-        for (int y = 5; y < CapHeight; y++)
+        // 顶部补丁条底部 3px 做预乘羽化，淡出时同步衰减避免双层叠加残留
+        float capScale = (fadeMode == FadeOut) ? (rowGain[0] * rowGain[0]) : 1.0f;
+        for (int y = 0; y < CapHeight; y++)
         {
-            float factor = CapFeather[y];
-            int rowStart = y * rowBytes;
-            int rowEnd = rowStart + rowBytes;
-            for (int i = rowStart; i < rowEnd; i++)
+            float factor = CapFeather[y] * capScale;
+            if (factor < 0.999f)
             {
-                capRowBuf[i] = (byte)ClampInt((int)Math.Round(capRowBuf[i] * factor), 0, 255);
+                int rowStart = y * rowBytes;
+                int rowEnd = rowStart + rowBytes;
+                for (int i = rowStart; i < rowEnd; i++)
+                {
+                    capRowBuf[i] = (byte)ClampInt((int)Math.Round(capRowBuf[i] * factor), 0, 255);
+                }
             }
         }
 
@@ -803,6 +842,45 @@ class AmbientForm : Form
                 hasDisplay = false;
             }
 
+            // 前台窗口全屏（视频、游戏等）时彻底隐藏并跳过检测与截屏
+            IntPtr fg = Native.GetForegroundWindow();
+            bool fgFullscreen = false;
+            if (fg != IntPtr.Zero && fg != Handle && fg != h && (cap == null || fg != cap.Handle))
+            {
+                if (!IsIgnoredFullscreenWindow(fg))
+                {
+                    Native.RECT fr;
+                    if (Native.GetWindowRect(fg, out fr)
+                        && fr.Left <= scr.Left
+                        && fr.Top <= scr.Top
+                        && fr.Right >= scr.Right
+                        && fr.Bottom >= scr.Bottom)
+                    {
+                        fgFullscreen = true;
+                    }
+                }
+            }
+
+            if (fgFullscreen)
+            {
+                wasFullscreen = true;
+                fsExitWatch.Reset();
+                HideAll();
+                return;
+            }
+
+            // 退出全屏后等待一小段防抖冷却，避开 DWM 退场/切桌面动画瞬间的误触发闪烁
+            if (wasFullscreen)
+            {
+                if (!fsExitWatch.IsRunning) fsExitWatch.Start();
+                if (fsExitWatch.ElapsedMilliseconds < FullscreenExitCooldownMs)
+                {
+                    return;
+                }
+                wasFullscreen = false;
+                fsExitWatch.Reset();
+            }
+
             // 按列检测任务栏上方是否被普通窗口覆盖（兼容 Wallpaper Engine 动态壁纸）
             int py = bar.Top - 10;
             if (py < scr.Top) py = scr.Top;
@@ -818,29 +896,47 @@ class AmbientForm : Form
                 if (covered) coveredCount++;
             }
 
+            float curProgress = Clamp(
+                fadeBaseProgress + (float)fadeWatch.ElapsedMilliseconds / FadeDurationMs,
+                0.0f, 1.0f);
+
             if (coveredCount == 0)
             {
-                HideAll();
+                if (!hasDisplay && !Visible)
+                {
+                    HideAll();
+                    return;
+                }
+
+                if (fadeMode != FadeOut)
+                {
+                    fadeBaseProgress = (fadeMode == FadeIn) ? (1.0f - curProgress) : 0.14f;
+                    fadeMode = FadeOut;
+                    fadeWatch.Restart();
+                    animating = true;
+                    curProgress = fadeBaseProgress;
+                }
+
+                if (curProgress >= 1.0f)
+                {
+                    HideAll();
+                    return;
+                }
+
+                ComputeRowGain(curProgress, FadeOut);
+                UploadPremultiplied();
+                RenderAndPresent();
+                SetTimerInterval(AnimIntervalMs);
                 return;
             }
 
-            // 前台窗口全屏（视频、游戏等）时彻底隐藏并跳过截屏
-            IntPtr fg = Native.GetForegroundWindow();
-            if (fg != IntPtr.Zero && fg != Handle && fg != h && (cap == null || fg != cap.Handle))
+            if (fadeMode == FadeOut)
             {
-                if (!IsIgnoredFullscreenWindow(fg))
-                {
-                    Native.RECT fr;
-                    if (Native.GetWindowRect(fg, out fr)
-                        && fr.Left <= scr.Left
-                        && fr.Top <= scr.Top
-                        && fr.Right >= scr.Right
-                        && fr.Bottom >= scr.Bottom)
-                    {
-                        HideAll();
-                        return;
-                    }
-                }
+                fadeBaseProgress = 1.0f - curProgress;
+                fadeMode = FadeIn;
+                fadeWatch.Restart();
+                animating = true;
+                curProgress = fadeBaseProgress;
             }
 
             bool needSample = !hasDisplay
@@ -869,13 +965,39 @@ class AmbientForm : Form
 
             if (!hasDisplay)
             {
+                // 首次显示：RGB 直接对齐目标色，从任务栏顶边向下渐变淡入
                 Array.Copy(targetBgra, currentBgra, ByteCount);
+                fadeMode = FadeIn;
+                fadeBaseProgress = 0.12f;
+                fadeWatch.Restart();
+                ComputeRowGain(fadeBaseProgress, FadeIn);
                 UploadPremultiplied();
                 RenderAndPresent();
                 hasDisplay = true;
-                animating = false;
-                SetTimerInterval(SampleIntervalMs);
+                animating = true;
+                SetTimerInterval(AnimIntervalMs);
                 return;
+            }
+
+            if (fadeMode == FadeIn)
+            {
+                float p = Clamp(
+                    fadeBaseProgress + (float)fadeWatch.ElapsedMilliseconds / FadeDurationMs,
+                    0.0f, 1.0f);
+                if (p >= 1.0f)
+                {
+                    fadeMode = FadeNone;
+                    fadeWatch.Reset();
+                    ComputeRowGain(1.0f, FadeNone);
+                }
+                else
+                {
+                    ComputeRowGain(p, FadeIn);
+                }
+            }
+            else
+            {
+                ComputeRowGain(1.0f, FadeNone);
             }
 
             float maxDiff = 0.0f;
@@ -885,7 +1007,7 @@ class AmbientForm : Form
                 if (d > maxDiff) maxDiff = d;
             }
 
-            if (!animating && maxDiff <= 1.0f)
+            if (!animating && fadeMode == FadeNone && maxDiff <= 1.0f)
             {
                 // 画面未发生变化，跳过纹理上传和 UpdateLayeredWindow
                 SetTimerInterval(SampleIntervalMs);
@@ -926,7 +1048,7 @@ class AmbientForm : Form
             UploadPremultiplied();
             RenderAndPresent();
 
-            animating = stillMoving;
+            animating = stillMoving || (fadeMode != FadeNone);
             SetTimerInterval(animating ? AnimIntervalMs : SampleIntervalMs);
         }
         catch { }
@@ -938,6 +1060,9 @@ class AmbientForm : Form
         if (cap != null && cap.Visible) cap.Visible = false;
         animating = false;
         hasDisplay = false;
+        fadeMode = FadeNone;
+        fadeBaseProgress = 0.0f;
+        fadeWatch.Reset();
         sampleWatch.Reset();
         SetTimerInterval(SampleIntervalMs);
     }
